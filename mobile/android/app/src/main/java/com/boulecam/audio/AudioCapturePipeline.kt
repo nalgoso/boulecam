@@ -44,7 +44,7 @@ class AudioCapturePipeline(
         val channelConfig = AudioFormat.CHANNEL_IN_MONO
         val audioFormat = AudioFormat.ENCODING_PCM_16BIT
         val minBufSize = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
-        val bufferSize = maxOf(minBufSize, 4096)
+        val bufferSize = maxOf(minBufSize, 3840)
 
         var record: AudioRecord? = null
 

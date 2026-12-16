@@ -870,6 +870,21 @@ void HttpControlBridge::HandleClient(SOCKET clientSock) {
         int requestedCamId = (rawRequestedCamId > 0) ? rawRequestedCamId : m_activeDeviceId.load();
         int obsHtmlCamId = (rawRequestedCamId == 0) ? 0 : requestedCamId;
 
+        // Handle CORS Preflight (OPTIONS) for WebView2 / Tauri (http://tauri.localhost)
+        if (firstLine.rfind("OPTIONS ", 0) == 0) {
+            std::ostringstream oss;
+            oss << "HTTP/1.1 204 No Content\r\n"
+                << "Access-Control-Allow-Origin: *\r\n"
+                << "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
+                << "Access-Control-Allow-Headers: Content-Type, Authorization\r\n"
+                << "Access-Control-Max-Age: 86400\r\n"
+                << "Content-Length: 0\r\n"
+                << connHeader << "\r\n";
+            std::string resp = oss.str();
+            if (send(clientSock, resp.c_str(), static_cast<int>(resp.size()), 0) <= 0 || wantClose) break;
+            continue;
+        }
+
         // 0. OBS Studio / Projector Dedicated Stream per camera (/obs, /obs/0, /obs/1, /obs/2, /obs?cam=X)
         if (firstLine.find("GET /obs") != std::string::npos || firstLine.find("GET /stream") != std::string::npos) {
             RecordClientAccess(requestedCamId);
@@ -910,14 +925,14 @@ void HttpControlBridge::HandleClient(SOCKET clientSock) {
                 "        srcNode.connect(audioCtx.destination);"
                 "        const now = audioCtx.currentTime;"
                 "        if (nextPlayTime < now) {"
-                "          nextPlayTime = now + 0.02;"
+                "          nextPlayTime = now + 0.01;"
                 "        }"
                 "        srcNode.start(nextPlayTime);"
                 "        nextPlayTime += audioBuf.duration;"
                 "      }"
                 "    }"
                 "  } catch (e) {}"
-                "  setTimeout(audioPollLoop, 40);"
+                "  setTimeout(audioPollLoop, 15);"
                 "}"
                 "function initAudio() {"
                 "  if (isAudioActive) return;"

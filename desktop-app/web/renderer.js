@@ -1,5 +1,23 @@
 // BouleCam Studio Pro UI Renderer Logic
 
+// Tauri v2 bridge shim (replaces Electron preload.js seamlessly)
+if (!window.boulecam && window.__TAURI__ && window.__TAURI__.core) {
+  const { invoke } = window.__TAURI__.core;
+  const listen = window.__TAURI__.event ? window.__TAURI__.event.listen : null;
+  window.boulecam = {
+    platform: 'win32',
+    version: '1.4.13',
+    getDisplays: () => invoke('get_displays'),
+    getProjectorState: () => invoke('get_projector_state'),
+    toggleProjector: ({ displayId, camId }) => invoke('toggle_projector', { displayId, camId }),
+    onProjectorStateChanged: (callback) => {
+      if (listen) {
+        listen('projector-state-changed', (event) => callback(event.payload));
+      }
+    }
+  };
+}
+
 const API_BASE = 'http://127.0.0.1:8095';
 
 // Persistent Individual Camera Profiles (Storage per device/ID)
