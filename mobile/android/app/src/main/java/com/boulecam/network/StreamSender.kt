@@ -42,8 +42,14 @@ class StreamSender(
 
     fun isConnected(): Boolean = isConnected.get()
 
-    // Capacity 32: absorbs Wi-Fi bursts & audio+video interleaving without dropping H.264 P-frames
+    // Separate queues: audio has strict priority over video so H.264 keyframes never stall 20ms PCM chunks
+    // Capacity 32: absorbs Wi-Fi bursts without dropping H.264 P-frames
     private val sendQueue = java.util.concurrent.ArrayBlockingQueue<ByteArray>(32)
+    private val audioSendQueue = java.util.concurrent.ArrayBlockingQueue<ByteArray>(24)
+    private val audioPacketPool = ConcurrentLinkedQueue<ByteArray>()
+    private val headerBufferLocal = ThreadLocal.withInitial {
+        ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
+    }
     private var workerThread: Thread? = null
     private val streamLock = Any()
 
@@ -145,23 +151,35 @@ class StreamSender(
         }
     }
 
-    fun sendAudio(pcmData: ByteArray, size: Int) {
-        if (!isConnected.get()) return
+    fun sendAudio(pcmData: ByteArray, size: Int, captureTimestampUs: Long = System.nanoTime() / 1000L) {
+        if (!isConnected.get() || size <= 0) return
 
-        // 12-byte BouleCamAudioHeader (BOULECAM_PKT_AUDIO_DATA = 0x40)
-        val headerBuffer = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
-        headerBuffer.putInt(0x4243414D)        // Magic "BCAM"
-        headerBuffer.put(0x40.toByte())         // BOULECAM_PKT_AUDIO_DATA
-        headerBuffer.put(1.toByte())            // 1 = Mono
-        headerBuffer.putShort(48000.toShort())  // 48000 Hz
-        headerBuffer.putInt(size)               // Payload size
+        val totalSize = 20 + size
+        var fullPacket = audioPacketPool.poll()
+        if (fullPacket == null || fullPacket.size != totalSize) {
+            fullPacket = ByteArray(totalSize)
+        }
 
-        val fullPacket = ByteArray(12 + size)
-        System.arraycopy(headerBuffer.array(), 0, fullPacket, 0, 12)
-        System.arraycopy(pcmData, 0, fullPacket, 12, size)
+        // 20-byte BouleCamAudioHeaderTs (BOULECAM_PKT_AUDIO_DATA_TS = 0x41)
+        val headerBuffer = headerBufferLocal.get()!!
+        headerBuffer.clear()
+        headerBuffer.putInt(0x4243414D)         // Magic "BCAM"
+        headerBuffer.put(0x41.toByte())          // BOULECAM_PKT_AUDIO_DATA_TS
+        headerBuffer.put(1.toByte())             // 1 = Mono
+        headerBuffer.putShort(48000.toShort())   // 48000 Hz
+        headerBuffer.putInt(size)                // Payload size
+        headerBuffer.putLong(captureTimestampUs) // Monotonic capture timestamp (us)
 
-        // Enqueue onto lock-free sendQueue instead of blocking the real-time AudioRecord capture thread
-        sendQueue.offer(fullPacket)
+        System.arraycopy(headerBuffer.array(), 0, fullPacket, 0, 20)
+        System.arraycopy(pcmData, 0, fullPacket, 20, size)
+
+        // Enqueue onto high-priority audio queue (drop oldest stale chunk if congested)
+        if (!audioSendQueue.offer(fullPacket)) {
+            audioSendQueue.poll()?.let { dropped ->
+                if (audioPacketPool.size < 32) audioPacketPool.offer(dropped)
+            }
+            audioSendQueue.offer(fullPacket)
+        }
     }
 
     private fun runNetworkLoop() {
@@ -186,8 +204,9 @@ class StreamSender(
                 if (performHandshake()) {
                     Log.i(TAG, "Handshake OK — streaming to $targetHost:$targetPort")
                     consecutiveFailures = 0
-                    // Flush any stale pre-connection P-frames so the new socket starts cleanly on SPS/PPS + IDR
+                    // Flush any stale pre-connection frames/audio so the new socket starts cleanly
                     sendQueue.clear()
+                    audioSendQueue.clear()
                     isConnected.set(true)
                     onConnectionStateChanged(true)
 
@@ -198,10 +217,27 @@ class StreamSender(
                         start()
                     }
 
-                    // Main send loop — exits on host change, stop, or socket failure
+                    // Main send loop — drains high-priority audio before video to prevent keyframe stalls
                     try {
                         while (isRunning.get() && !sock.isClosed && isConnected.get() && host == targetHost && port == targetPort) {
-                            val packet = sendQueue.poll(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+                            var sentAny = false
+                            while (true) {
+                                val audioPkt = audioSendQueue.poll() ?: break
+                                synchronized(streamLock) {
+                                    outputStream?.write(audioPkt)
+                                    outputStream?.flush()
+                                }
+                                if (audioPacketPool.size < 32) {
+                                    audioPacketPool.offer(audioPkt)
+                                }
+                                sentAny = true
+                            }
+
+                            val packet = if (sentAny) {
+                                sendQueue.poll()
+                            } else {
+                                sendQueue.poll(10, java.util.concurrent.TimeUnit.MILLISECONDS)
+                            }
                             if (packet != null) {
                                 synchronized(streamLock) {
                                     outputStream?.write(packet)

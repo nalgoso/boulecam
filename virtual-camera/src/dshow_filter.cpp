@@ -4,6 +4,9 @@
 #include <cstring>
 #include <algorithm>
 #include <condition_variable>
+#include <mmsystem.h>
+
+#pragma comment(lib, "winmm.lib")
 
 namespace boulecam {
 
@@ -832,6 +835,7 @@ void BouleCamVideoPin::StopStreaming() {
 }
 
 void BouleCamVideoPin::StreamingWorker() {
+    timeBeginPeriod(1);
     REFERENCE_TIME sampleTime = 0;
     REFERENCE_TIME frameDuration = 166666; // 60 FPS
 
@@ -867,24 +871,42 @@ void BouleCamVideoPin::StreamingWorker() {
                     if (gotFrame && (size_t)dstSize >= 1920 * 1080 * 3) {
                         const uint8_t* yPlane = nv12Temp.data();
                         const uint8_t* uvPlane = nv12Temp.data() + (1920 * 1080);
-                        // Convert NV12 to bottom-up RGB24 (BGR24) for DirectShow apps like Zoom
-                        for (int y = 0; y < 1080; ++y) {
-                            int dstY = 1079 - y;
-                            uint8_t* dstRow = pDst + (dstY * 1920 * 3);
-                            const uint8_t* yRow = yPlane + (y * 1920);
+                        // Fast 2x2-block NV12 -> bottom-up BGR24 conversion (4x fewer chroma/coeff ops)
+                        auto clampByte = [](int v) -> uint8_t {
+                            return static_cast<uint8_t>(v < 0 ? 0 : (v > 255 ? 255 : v));
+                        };
+                        for (int y = 0; y < 1080; y += 2) {
+                            uint8_t* dstRow0 = pDst + ((1079 - y) * 1920 * 3);
+                            uint8_t* dstRow1 = pDst + ((1078 - y) * 1920 * 3);
+                            const uint8_t* yRow0 = yPlane + (y * 1920);
+                            const uint8_t* yRow1 = yRow0 + 1920;
                             const uint8_t* uvRow = uvPlane + ((y >> 1) * 1920);
-                            for (int x = 0; x < 1920; ++x) {
-                                int Y = yRow[x];
-                                int U = uvRow[x & ~1] - 128;
-                                int V = uvRow[(x & ~1) + 1] - 128;
-                                int c = Y - 16;
-                                if (c < 0) c = 0;
-                                int r = (298 * c + 409 * V + 128) >> 8;
-                                int g = (298 * c - 100 * U - 208 * V + 128) >> 8;
-                                int b = (298 * c + 516 * U + 128) >> 8;
-                                dstRow[x * 3 + 0] = (uint8_t)(b < 0 ? 0 : (b > 255 ? 255 : b));
-                                dstRow[x * 3 + 1] = (uint8_t)(g < 0 ? 0 : (g > 255 ? 255 : g));
-                                dstRow[x * 3 + 2] = (uint8_t)(r < 0 ? 0 : (r > 255 ? 255 : r));
+                            for (int x = 0; x < 1920; x += 2) {
+                                int U = uvRow[x] - 128;
+                                int V = uvRow[x + 1] - 128;
+                                int rV  = 409 * V + 128;
+                                int gUV = -100 * U - 208 * V + 128;
+                                int bU  = 516 * U + 128;
+
+                                int c00 = 298 * std::max(0, static_cast<int>(yRow0[x]) - 16);
+                                int c01 = 298 * std::max(0, static_cast<int>(yRow0[x + 1]) - 16);
+                                int c10 = 298 * std::max(0, static_cast<int>(yRow1[x]) - 16);
+                                int c11 = 298 * std::max(0, static_cast<int>(yRow1[x + 1]) - 16);
+
+                                int outX = x * 3;
+                                dstRow0[outX + 0] = clampByte((c00 + bU) >> 8);
+                                dstRow0[outX + 1] = clampByte((c00 + gUV) >> 8);
+                                dstRow0[outX + 2] = clampByte((c00 + rV) >> 8);
+                                dstRow0[outX + 3] = clampByte((c01 + bU) >> 8);
+                                dstRow0[outX + 4] = clampByte((c01 + gUV) >> 8);
+                                dstRow0[outX + 5] = clampByte((c01 + rV) >> 8);
+
+                                dstRow1[outX + 0] = clampByte((c10 + bU) >> 8);
+                                dstRow1[outX + 1] = clampByte((c10 + gUV) >> 8);
+                                dstRow1[outX + 2] = clampByte((c10 + rV) >> 8);
+                                dstRow1[outX + 3] = clampByte((c11 + bU) >> 8);
+                                dstRow1[outX + 4] = clampByte((c11 + gUV) >> 8);
+                                dstRow1[outX + 5] = clampByte((c11 + rV) >> 8);
                             }
                         }
                     } else if ((size_t)dstSize >= 1920 * 1080 * 3) {
@@ -923,6 +945,7 @@ void BouleCamVideoPin::StreamingWorker() {
             std::this_thread::sleep_for(std::chrono::milliseconds(16 - elapsed));
         }
     }
+    timeEndPeriod(1);
 }
 
 // =========================================================================
@@ -1340,6 +1363,7 @@ void BouleCamAudioPin::StopStreaming() {
 }
 
 void BouleCamAudioPin::StreamingWorker() {
+    timeBeginPeriod(1);
     REFERENCE_TIME sampleTime = 0;
     REFERENCE_TIME packetDuration = 200000; // 20ms = 200,000 in 100ns units
 
@@ -1389,6 +1413,7 @@ void BouleCamAudioPin::StreamingWorker() {
             std::this_thread::sleep_for(std::chrono::milliseconds(20 - elapsed));
         }
     }
+    timeEndPeriod(1);
 }
 
 // =========================================================================

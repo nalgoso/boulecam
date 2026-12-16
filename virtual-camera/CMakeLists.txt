@@ -31,6 +31,7 @@ target_link_libraries(boulecam-vcam PRIVATE
     shlwapi
     mfplat
     mfuuid
+    winmm
 )
 
 # 2. Registration CLI Tool

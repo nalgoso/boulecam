@@ -14,7 +14,7 @@ class AudioCapturePipeline(
 ) {
     private val TAG = "BouleCamAudio"
     private val isRunning = AtomicBoolean(false)
-    private var isAmbientMode = false
+    private var isAmbientMode = true
     private var audioRecord: AudioRecord? = null
     private var workerThread: Thread? = null
     private val recordLock = Any()
@@ -49,14 +49,8 @@ class AudioCapturePipeline(
         var record: AudioRecord? = null
 
         val audioSource = when {
-            ambient -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    MediaRecorder.AudioSource.UNPROCESSED
-                } else {
-                    MediaRecorder.AudioSource.VOICE_RECOGNITION
-                }
-            }
-            else -> MediaRecorder.AudioSource.CAMCORDER
+            ambient -> MediaRecorder.AudioSource.CAMCORDER
+            else -> MediaRecorder.AudioSource.MIC
         }
 
         // Low-latency AudioRecord Builder for Android 8.0+ (API 26+)

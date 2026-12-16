@@ -34,11 +34,14 @@ struct DeviceInfo {
     bool isCharging = false;
     float fps = 0.0f;
     float latencyMs = 0.0f;
+    float netLatencyMs = 0.0f;
+    float decLatencyMs = 0.0f;
+    float avSyncOffsetMs = 0.0f;
     uint32_t bitrateKbps = 0;
     int audioLevel = 0;
     bool isMicMuted = false;
     float micGainDb = 0.0f; // Microphone gain in dB (-40..+20)
-    bool isAmbientMic = false; // Ambient mic mode (HPF 80Hz + -3dB gentle shaping)
+    bool isAmbientMic = true; // Ambient mic mode (HPF 80Hz + vocal presence +4dB + soft limiter)
 };
 
 struct SystemStatus {
@@ -56,9 +59,12 @@ struct SystemStatus {
     bool isCharging = false;
     float fps = 0.0f;
     float latencyMs = 0.0f;
+    float netLatencyMs = 0.0f;
+    float decLatencyMs = 0.0f;
+    float avSyncOffsetMs = 0.0f;
     uint32_t bitrateKbps = 0;
     int audioLevel = 0;
-    bool isAmbientMic = false;
+    bool isAmbientMic = true;
     std::vector<std::string> localIps;
 };
 
@@ -70,7 +76,8 @@ public:
     bool Start(uint16_t port = 8095);
     void Stop();
 
-    void UpdateStats(int deviceId, float fps, float latencyMs, uint32_t bitrateKbps);
+    void UpdateStats(int deviceId, float fps, float latencyMs, uint32_t bitrateKbps,
+                     float netLatencyMs = 0.0f, float decLatencyMs = 0.0f, float avSyncOffsetMs = 0.0f);
     void SetUsbStatus(bool connected);
     void SetDeviceMetadata(int deviceId, const std::string& name, uint32_t width, uint32_t height, const std::string& ip = "", bool isUsb = false, const std::string& uniqueId = "");
     void SetDeviceDimState(int deviceId, bool isDimmed);
@@ -93,11 +100,13 @@ public:
     using AudioModeCallback = std::function<void(int deviceId, bool isAmbient)>;
     using SwapCallback = std::function<void(int camA, int camB)>;
     using DeviceNameCallback = std::function<void(int deviceId, const std::string& name)>;
+    using ShutdownCallback = std::function<void()>;
     void SetMicMuteCallback(MicMuteCallback cb) { m_micMuteCallback = cb; }
     void SetMicGainCallback(MicGainCallback cb) { m_micGainCallback = cb; }
     void SetAudioModeCallback(AudioModeCallback cb) { m_audioModeCallback = cb; }
     void SetSwapCallback(SwapCallback cb) { m_swapCallback = cb; }
     void SetDeviceNameCallback(DeviceNameCallback cb) { m_deviceNameCallback = cb; }
+    void SetShutdownCallback(ShutdownCallback cb) { m_shutdownCallback = cb; }
 
     void SyncDirectShowDevices(bool onlyKeepLocked = false);
 
@@ -167,6 +176,7 @@ private:
     AudioModeCallback m_audioModeCallback;
     SwapCallback m_swapCallback;
     DeviceNameCallback m_deviceNameCallback;
+    ShutdownCallback m_shutdownCallback;
 };
 
 } // namespace boulecam

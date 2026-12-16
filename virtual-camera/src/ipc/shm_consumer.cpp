@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <algorithm>
+#include <atomic>
 
 namespace boulecam {
 
@@ -170,9 +171,20 @@ bool ShmConsumer::ReadLatestAudio(uint8_t* pDestBuffer, uint32_t destBufferSize,
 
     uint32_t writePos = m_pIpcHeader->audio_write_pos % 65536;
     uint32_t writeSeq = m_pIpcHeader->audio_write_seq;
+    int64_t avSyncOffsetUs = m_pIpcHeader->av_sync_offset_us;
+    std::atomic_thread_fence(std::memory_order_acquire);
+
+    // Compute target ring-buffer lead to align DirectShow audio with video pipeline delay (0..120ms)
+    double targetDelayMs = static_cast<double>(avSyncOffsetUs) / 1000.0;
+    if (targetDelayMs < 0.0) targetDelayMs = 0.0;
+    if (targetDelayMs > 120.0) targetDelayMs = 120.0;
+    uint32_t bytesPerMs = (outSampleRate * outChannels * 2) / 1000;
+    uint32_t targetLeadBytes = static_cast<uint32_t>(targetDelayMs * static_cast<double>(bytesPerMs)) & ~1u;
+    if (targetLeadBytes < destBufferSize) targetLeadBytes = destBufferSize;
+    if (targetLeadBytes > 15360) targetLeadBytes = 15360;
 
     if (!m_audioReadInitialized) {
-        m_audioReadPos = writePos;
+        m_audioReadPos = (writePos + 65536 - targetLeadBytes) % 65536;
         m_lastAudioWriteSeq = writeSeq;
         m_audioReadInitialized = true;
         return false;
@@ -184,11 +196,10 @@ bool ShmConsumer::ReadLatestAudio(uint8_t* pDestBuffer, uint32_t destBufferSize,
         return false;
     }
 
-    // If reader fell behind by more than ~160ms (15360 bytes), resync to most recent frame
-    if (avail > 15360) {
-        uint32_t keep = (destBufferSize <= 3840) ? destBufferSize : 1920;
-        m_audioReadPos = (writePos + 65536 - keep) % 65536;
-        avail = keep;
+    // If reader drifted far from target lead (> ~160ms + targetLeadBytes), resync to targetLeadBytes
+    if (avail > 15360 + targetLeadBytes) {
+        m_audioReadPos = (writePos + 65536 - targetLeadBytes) % 65536;
+        avail = targetLeadBytes;
     }
 
     // Wait until we have at least a full 20ms quantum (destBufferSize) unless buffer is larger

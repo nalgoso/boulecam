@@ -10,6 +10,7 @@ const DEFAULT_CAM_SETTINGS = {
   isTorchOn: false,
   isMicEnabled: true,
   micGainDb: 0,
+  isAmbientMic: true,
   isDimScreenActive: false,
   isoIndex: 0,
   evValue: 0,
@@ -25,7 +26,7 @@ let currentLens = 0;
 let isTorchOn = false;
 let isMicEnabled = true;
 let micGainDb = 0;
-let isAmbientMicMode = false;
+let isAmbientMicMode = true;
 let isAutoAF = true;
 let isMirrored = false;
 let manualRotation = 0;
@@ -90,7 +91,7 @@ function renderMicModeUI(isAmbient) {
   }
   if (descMode) {
     descMode.textContent = isAmbient
-      ? '🌐 Filtro Pasa-Altos (Low-Cut 80Hz) + Captura de ambiente. Limpia frecuencias subgraves y vibraciones.'
+      ? '🌐 Captura de ambiente y voces de congregación (Low-Cut 80Hz + presencia vocal +4dB).'
       : '🎙️ Respuesta plana completa (0 dB). Ideal si el teléfono es la única fuente de audio.';
   }
   if (toggleAmbientModal) {
@@ -105,7 +106,7 @@ async function setMicAmbientMode(wantAmbient) {
     await fetch(`${API_BASE}/api/mic/mode?cam=${activeCamId}&mode=${wantAmbient ? 'ambient' : 'main'}`, { method: 'POST' });
   } catch (err) {}
   showToast(wantAmbient
-    ? '🌐 Captura de Ambiente activada (Filtro Low-Cut 80Hz)'
+    ? '🌐 Captura de Ambiente activada (Voces de congregación + Low-Cut 80Hz)'
     : '🎙️ Modo Micrófono Principal activado (Respuesta Plana)'
   );
 }
@@ -317,8 +318,8 @@ function applyActiveConfigToUI(syncHardware = true) {
     valMicGain.textContent = micGainDb > 0 ? `+${micGainDb.toFixed(1)} dB` : `${micGainDb.toFixed(1)} dB`;
   }
 
-  // Mic mode state (Principal vs Ambiente)
-  isAmbientMicMode = (cfg.isAmbientMic !== undefined) ? cfg.isAmbientMic : false;
+  // Mic mode state (Ambiente by default vs Principal)
+  isAmbientMicMode = (cfg.isAmbientMic !== undefined) ? cfg.isAmbientMic : true;
   renderMicModeUI(isAmbientMicMode);
 
   if (btnDimScreen) {

@@ -66,6 +66,7 @@ private:
     };
     std::vector<AudioBuffer> m_buffers;
     size_t m_currentBufferIndex = 0;
+    std::vector<int16_t> m_adjustedBuffer;
 };
 
 } // namespace boulecam

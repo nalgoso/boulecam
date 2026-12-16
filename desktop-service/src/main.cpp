@@ -108,6 +108,10 @@ int main(int argc, char* argv[]) {
             prod->SetDeviceName(name);
         }
     });
+    httpBridge.SetShutdownCallback([]() {
+        std::cout << "[Service] Graceful shutdown requested via HTTP bridge." << std::endl;
+        g_keepRunning.store(false);
+    });
     httpBridge.Start(BOULECAM_DEFAULT_WS_PORT); // Port 8095 for Desktop App GUI
 
     // Wire up mic mute/gain/mode commands to SHM and DSP engine
@@ -141,7 +145,7 @@ int main(int argc, char* argv[]) {
             dsp->SetAmbientMode(isAmbient);
         }
         std::cout << "[Audio DSP] Device " << deviceId << " modo: "
-                  << (isAmbient ? "AMBIENTE (HPF Low-Cut 80Hz + -3dB)" : "PRINCIPAL (Respuesta Plana)") << std::endl;
+                  << (isAmbient ? "AMBIENTE (HPF 80Hz + Presencia Vocal +4dB)" : "PRINCIPAL (Respuesta Plana)") << std::endl;
 
         BouleCamCameraCmd cmd{};
         cmd.magic = BOULECAM_MAGIC;
@@ -159,6 +163,18 @@ int main(int argc, char* argv[]) {
     std::map<int, uint16_t> deviceRotations;
     std::map<int, uint64_t> deviceFrameCounts;
     std::map<int, double> deviceLatencies;
+
+    // A/V Timestamp Sync tracking (per-device monotonic clock delta cancellation)
+    struct AvSyncTracker {
+        uint64_t lastVideoCapUs = 0;
+        uint64_t lastVideoArrUs = 0;
+        uint64_t lastAudioCapUs = 0;
+        uint64_t lastAudioArrUs = 0;
+        double smoothedDeltaUs = 0.0;
+        bool initialized = false;
+    };
+    std::mutex avSyncMutex;
+    std::map<int, AvSyncTracker> avSyncTrackers;
 
     auto getDeviceDecodeMutex = [&](int devId) -> std::shared_ptr<std::mutex> {
         std::lock_guard<std::recursive_mutex> lock(decodersMutex);
@@ -211,11 +227,18 @@ int main(int argc, char* argv[]) {
 
     bool serverStarted = tcpReceiver.Start(
         BOULECAM_DEFAULT_TCP_PORT,
-        [&decoders, &deviceInitResolutions, &deviceRotations, &deviceFrameCounts, &deviceByteCounts, &decodersMutex, &getDeviceDecodeMutex, &getProducer, &httpBridge, &tcpReceiver, &deviceLatencies](
+        [&decoders, &deviceInitResolutions, &deviceRotations, &deviceFrameCounts, &deviceByteCounts, &decodersMutex, &getDeviceDecodeMutex, &getProducer, &httpBridge, &tcpReceiver, &deviceLatencies, &avSyncMutex, &avSyncTrackers](
             int deviceId, const BouleCamFrameHeader& header, const uint8_t* payloadData, uint32_t payloadSize) {
             
             uint64_t nowUs = std::chrono::duration_cast<std::chrono::microseconds>(
                 std::chrono::steady_clock::now().time_since_epoch()).count();
+
+            if (header.capture_timestamp_us > 0) {
+                std::lock_guard<std::mutex> avLock(avSyncMutex);
+                auto& tr = avSyncTrackers[deviceId];
+                tr.lastVideoCapUs = header.capture_timestamp_us;
+                tr.lastVideoArrUs = nowUs;
+            }
 
             auto devMtx = getDeviceDecodeMutex(deviceId);
             std::lock_guard<std::mutex> devDecodeLock(*devMtx);
@@ -439,9 +462,32 @@ int main(int argc, char* argv[]) {
         }
     });
 
-    tcpReceiver.SetAudioCallback([&getProducer, &httpBridge, &audioOutput, &audioDspMap, &audioDspMutex](
-        int deviceId, const BouleCamAudioHeader& header, const uint8_t* payloadData, uint32_t payloadSize) {
+    tcpReceiver.SetAudioCallback([&getProducer, &httpBridge, &audioOutput, &audioDspMap, &audioDspMutex, &avSyncMutex, &avSyncTrackers](
+        int deviceId, const BouleCamAudioHeader& header, const uint8_t* payloadData, uint32_t payloadSize, uint64_t captureTimestampUs) {
         
+        uint64_t audioNowUs = std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+
+        int64_t currentAvOffsetUs = 0;
+        if (captureTimestampUs > 0) {
+            std::lock_guard<std::mutex> avLock(avSyncMutex);
+            auto& tr = avSyncTrackers[deviceId];
+            tr.lastAudioCapUs = captureTimestampUs;
+            tr.lastAudioArrUs = audioNowUs;
+            if (tr.lastVideoCapUs > 0 && tr.lastVideoArrUs > 0) {
+                int64_t videoTransit = static_cast<int64_t>(tr.lastVideoArrUs) - static_cast<int64_t>(tr.lastVideoCapUs);
+                int64_t audioTransit = static_cast<int64_t>(tr.lastAudioArrUs) - static_cast<int64_t>(tr.lastAudioCapUs);
+                double instantDeltaUs = static_cast<double>(videoTransit - audioTransit);
+                if (std::abs(instantDeltaUs) < 500000.0) {
+                    tr.smoothedDeltaUs = tr.initialized
+                        ? (tr.smoothedDeltaUs * 0.95 + instantDeltaUs * 0.05)
+                        : instantDeltaUs;
+                    tr.initialized = true;
+                }
+            }
+            currentAvOffsetUs = static_cast<int64_t>(tr.smoothedDeltaUs);
+        }
+
         // Mutable buffer for real-time DSP (High-Pass Filter + Ambient level conditioning + Clock Drift Compensation)
         std::vector<uint8_t> pcmData(payloadData, payloadData + payloadSize);
         {
@@ -453,9 +499,12 @@ int main(int argc, char* argv[]) {
             dsp->ProcessPcm16(pcmData, header.sample_rate, header.channels);
         }
 
-        // Write processed PCM into per-device SHM; virtual-camera DLL applies mute/gain in real-time
+        // Write processed PCM into per-device SHM; virtual-camera DLL applies mute/gain/AV-sync in real-time
         ShmProducer* prod = getProducer(deviceId);
         if (prod) {
+            if (captureTimestampUs > 0) {
+                prod->SetAvSyncOffsetUs(currentAvOffsetUs);
+            }
             prod->WriteAudio(pcmData.data(), static_cast<uint32_t>(pcmData.size()), header.sample_rate, header.channels);
         }
         // Push to native Windows audio output device (Virtual Microphone) for the active device
@@ -502,8 +551,17 @@ int main(int argc, char* argv[]) {
                 double netLatency = (rttMs > 0.0) ? (rttMs / 2.0) : (tcpReceiver.GetClientIp(devId) == "127.0.0.1" ? 1.0 : 8.0);
                 double decLat = (deviceLatencies.find(devId) != deviceLatencies.end()) ? deviceLatencies[devId] : 3.0;
                 double totalRealLatencyMs = netLatency + decLat;
+                float avSyncMs = 0.0f;
+                {
+                    std::lock_guard<std::mutex> avLock(avSyncMutex);
+                    auto avIt = avSyncTrackers.find(devId);
+                    if (avIt != avSyncTrackers.end() && avIt->second.initialized) {
+                        avSyncMs = static_cast<float>(avIt->second.smoothedDeltaUs / 1000.0);
+                    }
+                }
 
-                httpBridge.UpdateStats(devId, static_cast<float>(fps), static_cast<float>(totalRealLatencyMs), realBitrateKbps);
+                httpBridge.UpdateStats(devId, static_cast<float>(fps), static_cast<float>(totalRealLatencyMs), realBitrateKbps,
+                                       static_cast<float>(netLatency), static_cast<float>(decLat), avSyncMs);
             }
         }
     }

@@ -36,7 +36,8 @@ typedef enum BouleCamPacketType {
     BOULECAM_PKT_PONG           = 0x21,
     BOULECAM_PKT_CAMERA_CMD     = 0x30, // Desktop -> Mobile (Control settings)
     BOULECAM_PKT_CAMERA_STATE   = 0x31, // Mobile -> Desktop (Telemetry & capabilities)
-    BOULECAM_PKT_AUDIO_DATA     = 0x40, // Mobile -> Desktop (PCM/AAC audio)
+    BOULECAM_PKT_AUDIO_DATA     = 0x40, // Mobile -> Desktop (PCM/AAC audio, 12B header)
+    BOULECAM_PKT_AUDIO_DATA_TS  = 0x41, // Mobile -> Desktop (PCM audio + capture_timestamp_us, 20B header)
     BOULECAM_PKT_DISCONNECT     = 0xFF
 } BouleCamPacketType;
 
@@ -129,6 +130,19 @@ typedef struct BouleCamAudioHeader {
     uint16_t sample_rate;       // e.g. 48000
     uint32_t payload_size;      // Size in bytes of raw PCM 16-bit LE following
 } BouleCamAudioHeader;
+
+/**
+ * Timestamped Audio Packet Header (12-byte base + 8-byte capture timestamp)
+ * Exact total header size: 20 bytes
+ */
+typedef struct BouleCamAudioHeaderTs {
+    uint32_t magic;             // BOULECAM_MAGIC (0x4243414D)
+    uint8_t  packet_type;       // BOULECAM_PKT_AUDIO_DATA_TS (0x41)
+    uint8_t  channels;          // 1 = Mono, 2 = Stereo
+    uint16_t sample_rate;       // e.g. 48000
+    uint32_t payload_size;      // Size in bytes of raw PCM 16-bit LE following
+    uint64_t capture_timestamp_us; // Monotonic capture timestamp in microseconds
+} BouleCamAudioHeaderTs;
 
 /**
  * Camera Remote Control Command (Desktop -> Mobile) - 22 bytes

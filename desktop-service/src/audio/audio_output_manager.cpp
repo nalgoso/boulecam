@@ -353,6 +353,9 @@ void AudioOutputManager::WriteAudio(const uint8_t* pcmData, uint32_t size) {
 
     float vol = m_volume.load();
 
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (!m_isInitialized.load()) return;
+
     // 1. Send to Native WDM Kernel Audio Driver if active
     if (m_isWdmActive && m_hWdmDevice != INVALID_HANDLE_VALUE) {
         DWORD bytesRet = 0;
@@ -368,14 +371,16 @@ void AudioOutputManager::WriteAudio(const uint8_t* pcmData, uint32_t size) {
                 nullptr
             );
         } else {
-            std::vector<int16_t> adjusted(sampleCount);
+            if (m_adjustedBuffer.size() < sampleCount) {
+                m_adjustedBuffer.resize(sampleCount);
+            }
             for (size_t i = 0; i < sampleCount; ++i) {
-                adjusted[i] = static_cast<int16_t>(samples[i] * vol);
+                m_adjustedBuffer[i] = static_cast<int16_t>(samples[i] * vol);
             }
             DeviceIoControl(
                 m_hWdmDevice,
                 IOCTL_BOULECAM_AUDIO_WRITE,
-                adjusted.data(),
+                m_adjustedBuffer.data(),
                 size,
                 nullptr,
                 0,
@@ -388,7 +393,6 @@ void AudioOutputManager::WriteAudio(const uint8_t* pcmData, uint32_t size) {
     // 2. Also send to waveOut if active
     if (!m_hWaveOut) return;
 
-    std::lock_guard<std::mutex> lock(m_mutex);
     CleanCompletedHeaders();
 
     // Find next available buffer

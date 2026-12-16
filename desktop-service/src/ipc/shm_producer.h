@@ -43,6 +43,7 @@ public:
     void SetAudioMuted(bool muted);
     void SetAudioGainDb(float gainDb); // e.g. 0.0 = unity, +6.0 = double, -12.0 = quarter
     void SetDeviceName(const std::string& name);
+    void SetAvSyncOffsetUs(int64_t offsetUs);
 
     uint32_t GetActiveReadersCount() const {
         return m_pIpcHeader ? m_pIpcHeader->active_readers_count : 0;

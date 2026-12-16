@@ -2,6 +2,7 @@
 #include <iostream>
 #include <cstring>
 #include <cstdio>
+#include <atomic>
 
 namespace boulecam {
 
@@ -153,6 +154,12 @@ void ShmProducer::SetDeviceName(const std::string& name) {
     }
 }
 
+void ShmProducer::SetAvSyncOffsetUs(int64_t offsetUs) {
+    if (m_pIpcHeader != nullptr) {
+        m_pIpcHeader->av_sync_offset_us = offsetUs;
+    }
+}
+
 bool ShmProducer::WriteFrame(const uint8_t* pFrameData,
                              uint32_t dataSize,
                              uint32_t width,
@@ -197,12 +204,17 @@ bool ShmProducer::WriteFrame(const uint8_t* pFrameData,
 bool ShmProducer::WriteAudio(const uint8_t* pPcmData, uint32_t dataSize, uint32_t sampleRate, uint32_t channels) {
     if (!m_pIpcHeader || !pPcmData || dataSize == 0) return false;
 
-    m_pIpcHeader->audio_sample_rate    = sampleRate;
-    m_pIpcHeader->audio_channels       = channels;
-    m_pIpcHeader->audio_bits_per_sample = 16;
-    m_pIpcHeader->audio_data_len       = (dataSize > 65536) ? 65536 : dataSize;
+    if (dataSize > 65536) {
+        pPcmData += (dataSize - 65536);
+        dataSize = 65536;
+    }
 
-    uint32_t pos = m_pIpcHeader->audio_write_pos;
+    m_pIpcHeader->audio_sample_rate     = sampleRate;
+    m_pIpcHeader->audio_channels        = channels;
+    m_pIpcHeader->audio_bits_per_sample = 16;
+    m_pIpcHeader->audio_data_len        = dataSize;
+
+    uint32_t pos = m_pIpcHeader->audio_write_pos % 65536;
     if (pos + dataSize <= 65536) {
         memcpy(m_pIpcHeader->audio_data + pos, pPcmData, dataSize);
         pos = (pos + dataSize) % 65536;
@@ -212,6 +224,7 @@ bool ShmProducer::WriteAudio(const uint8_t* pPcmData, uint32_t dataSize, uint32_
         memcpy(m_pIpcHeader->audio_data, pPcmData + first, dataSize - first);
         pos = dataSize - first;
     }
+    std::atomic_thread_fence(std::memory_order_release);
     m_pIpcHeader->audio_write_pos = pos;
     m_pIpcHeader->audio_write_seq++;
     return true;

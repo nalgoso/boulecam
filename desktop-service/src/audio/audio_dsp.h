@@ -37,6 +37,26 @@ public:
         Reset();
     }
 
+    void ConfigurePeakingEQ(float sampleRate, float centerHz, float gainDb, float q = 0.8f) {
+        if (sampleRate <= 0.0f || centerHz <= 0.0f) return;
+        centerHz = std::clamp(centerHz, 20.0f, sampleRate * 0.45f);
+
+        const float pi = 3.14159265358979323846f;
+        float A = std::pow(10.0f, gainDb / 40.0f);
+        float w0 = 2.0f * pi * (centerHz / sampleRate);
+        float cosW0 = std::cos(w0);
+        float sinW0 = std::sin(w0);
+        float alpha = sinW0 / (2.0f * q);
+
+        float a0 = 1.0f + alpha / A;
+        m_b0 = (1.0f + alpha * A) / a0;
+        m_b1 = (-2.0f * cosW0) / a0;
+        m_b2 = (1.0f - alpha * A) / a0;
+        m_a1 = (-2.0f * cosW0) / a0;
+        m_a2 = (1.0f - alpha / A) / a0;
+        Reset();
+    }
+
     void Reset() {
         m_s1 = 0.0f;
         m_s2 = 0.0f;
@@ -120,13 +140,15 @@ public:
     void ProcessPcm16(std::vector<uint8_t>& pcmBuffer, uint32_t sampleRate, uint16_t channels);
 
 private:
-    std::atomic<bool> m_isAmbient{false};
+    std::atomic<bool> m_isAmbient{true};
     std::atomic<float> m_userGainDb{0.0f};
 
     std::mutex m_filterMutex;
     uint32_t m_configuredSampleRate = 0;
     BiquadFilter m_hpfL;
     BiquadFilter m_hpfR;
+    BiquadFilter m_presenceL;
+    BiquadFilter m_presenceR;
     ClockDriftCompensator m_driftCompensator;
 };
 

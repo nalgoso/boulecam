@@ -9,6 +9,31 @@
 
 namespace boulecam {
 
+static std::string EscapeJson(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (unsigned char c : s) {
+        switch (c) {
+            case '"':  out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    char buf[7];
+                    snprintf(buf, sizeof(buf), "\\u%04x", c);
+                    out += buf;
+                } else {
+                    out.push_back(static_cast<char>(c));
+                }
+        }
+    }
+    return out;
+}
+
 static std::string UrlDecode(const std::string& in) {
     std::string out;
     out.reserve(in.size());
@@ -676,18 +701,25 @@ HttpControlBridge::DeviceTransform HttpControlBridge::GetDeviceTransform(int dev
     return DeviceTransform{};
 }
 
-void HttpControlBridge::UpdateStats(int deviceId, float fps, float latencyMs, uint32_t bitrateKbps) {
+void HttpControlBridge::UpdateStats(int deviceId, float fps, float latencyMs, uint32_t bitrateKbps,
+                                    float netLatencyMs, float decLatencyMs, float avSyncOffsetMs) {
     std::lock_guard<std::mutex> lock(m_statusMutex);
     if (m_devices.find(deviceId) != m_devices.end()) {
         DeviceInfo& dev = m_devices[deviceId];
         dev.fps = fps;
         dev.latencyMs = latencyMs;
+        dev.netLatencyMs = netLatencyMs;
+        dev.decLatencyMs = decLatencyMs;
+        dev.avSyncOffsetMs = avSyncOffsetMs;
         dev.bitrateKbps = bitrateKbps;
     }
 
     if (deviceId == m_activeDeviceId.load() || m_devices.size() <= 1) {
         m_status.fps = fps;
         m_status.latencyMs = latencyMs;
+        m_status.netLatencyMs = netLatencyMs;
+        m_status.decLatencyMs = decLatencyMs;
+        m_status.avSyncOffsetMs = avSyncOffsetMs;
         m_status.bitrateKbps = bitrateKbps;
     }
 }
@@ -1302,7 +1334,7 @@ void HttpControlBridge::HandleClient(SOCKET clientSock) {
                      << "\"activeDeviceId\":" << activeId << ","
                      << "\"activeDeviceIsUsb\":" << (activeIsUsb ? "true" : "false") << ","
                      << "\"activeDeviceIp\":\"" << activeIp << "\","
-                     << "\"deviceName\":\"" << m_status.deviceName << "\","
+                     << "\"deviceName\":\"" << EscapeJson(m_status.deviceName) << "\","
                      << "\"width\":" << m_status.width << ","
                      << "\"height\":" << m_status.height << ","
                      << "\"isVertical\":" << (m_status.isVertical ? "true" : "false") << ","
@@ -1311,13 +1343,16 @@ void HttpControlBridge::HandleClient(SOCKET clientSock) {
                      << "\"isCharging\":" << (m_status.isCharging ? "true" : "false") << ","
                      << "\"fps\":" << m_status.fps << ","
                      << "\"latencyMs\":" << m_status.latencyMs << ","
+                     << "\"netLatencyMs\":" << m_status.netLatencyMs << ","
+                     << "\"decLatencyMs\":" << m_status.decLatencyMs << ","
+                     << "\"avSyncOffsetMs\":" << m_status.avSyncOffsetMs << ","
                      << "\"bitrateKbps\":" << m_status.bitrateKbps << ","
                      << "\"audioLevel\":" << m_status.audioLevel << ","
                      << "\"isAmbientMic\":" << (m_status.isAmbientMic ? "true" : "false");
 
                 if (m_pAudioOutput) {
                     json << ",\"audio\":{"
-                         << "\"device\":\"" << m_pAudioOutput->GetDeviceName() << "\","
+                         << "\"device\":\"" << EscapeJson(m_pAudioOutput->GetDeviceName()) << "\","
                          << "\"isCable\":" << (m_pAudioOutput->IsCableActive() ? "true" : "false") << ","
                          << "\"level\":" << m_pAudioOutput->GetCurrentLevel() << ","
                          << "\"muted\":" << (m_pAudioOutput->IsMuted() ? "true" : "false") << ","
@@ -1342,9 +1377,9 @@ void HttpControlBridge::HandleClient(SOCKET clientSock) {
                     const auto& d = pair.second;
                     json << "{"
                          << "\"id\":" << d.id << ","
-                         << "\"name\":\"" << d.name << "\","
-                         << "\"ip\":\"" << d.ip << "\","
-                         << "\"uniqueId\":\"" << d.uniqueId << "\","
+                         << "\"name\":\"" << EscapeJson(d.name) << "\","
+                         << "\"ip\":\"" << EscapeJson(d.ip) << "\","
+                         << "\"uniqueId\":\"" << EscapeJson(d.uniqueId) << "\","
                          << "\"isUsb\":" << (d.isUsb ? "true" : "false") << ","
                          << "\"isLocked\":" << (d.isLocked ? "true" : "false") << ","
                          << "\"connected\":" << (d.connected ? "true" : "false") << ","
@@ -1356,6 +1391,9 @@ void HttpControlBridge::HandleClient(SOCKET clientSock) {
                          << "\"isCharging\":" << (d.isCharging ? "true" : "false") << ","
                          << "\"fps\":" << d.fps << ","
                          << "\"latencyMs\":" << d.latencyMs << ","
+                         << "\"netLatencyMs\":" << d.netLatencyMs << ","
+                         << "\"decLatencyMs\":" << d.decLatencyMs << ","
+                         << "\"avSyncOffsetMs\":" << d.avSyncOffsetMs << ","
                          << "\"bitrateKbps\":" << d.bitrateKbps << ","
                          << "\"audioLevel\":" << d.audioLevel << ","
                          << "\"isAmbientMic\":" << (d.isAmbientMic ? "true" : "false") << ","
@@ -1420,14 +1458,14 @@ void HttpControlBridge::HandleClient(SOCKET clientSock) {
 
             auto devList = AudioOutputManager::EnumerateOutputDevices();
             std::ostringstream json;
-            json << "{\"currentDevice\":\"" << m_pAudioOutput->GetDeviceName() << "\""
+            json << "{\"currentDevice\":\"" << EscapeJson(m_pAudioOutput->GetDeviceName()) << "\""
                  << ",\"isCable\":" << (m_pAudioOutput->IsCableActive() ? "true" : "false")
                  << ",\"level\":" << m_pAudioOutput->GetCurrentLevel()
                  << ",\"muted\":" << (m_pAudioOutput->IsMuted() ? "true" : "false")
                  << ",\"volume\":" << m_pAudioOutput->GetVolume()
                  << ",\"devices\":[";
             for (size_t i = 0; i < devList.size(); ++i) {
-                json << "{\"id\":" << devList[i].first << ",\"name\":\"" << devList[i].second << "\"}";
+                json << "{\"id\":" << devList[i].first << ",\"name\":\"" << EscapeJson(devList[i].second) << "\"}";
                 if (i + 1 < devList.size()) json << ",";
             }
             json << "]}";
@@ -1475,6 +1513,23 @@ void HttpControlBridge::HandleClient(SOCKET clientSock) {
             std::string resp = oss.str();
             if (send(clientSock, resp.c_str(), static_cast<int>(resp.size()), 0) <= 0 || wantClose) break;
             continue;
+        }
+
+        // 3.1b Graceful Shutdown API (/api/shutdown)
+        if (firstLine.find("POST /api/shutdown") != std::string::npos) {
+            std::string body = "{\"status\":\"shutting_down\"}";
+            std::ostringstream oss;
+            oss << "HTTP/1.1 200 OK\r\n"
+                << "Content-Type: application/json\r\n"
+                << "Content-Length: " << body.size() << "\r\n"
+                << "Connection: close\r\n\r\n"
+                << body;
+            std::string resp = oss.str();
+            send(clientSock, resp.c_str(), static_cast<int>(resp.size()), 0);
+            if (m_shutdownCallback) {
+                m_shutdownCallback();
+            }
+            break;
         }
 
         // 3.1 Disconnect Camera API (/api/disconnect_cam?cam=X)

@@ -83,6 +83,10 @@ typedef struct BouleCamIpcHeader {
 
     // Friendly device name of the phone/camera assigned to this slot (UTF-8, null-terminated)
     char     device_name[64];
+
+    // Measured A/V pipeline latency delta in microseconds (video_transit_us - audio_transit_us)
+    // Positive means video lags audio by this amount, so audio consumer aligns its ring-buffer lead.
+    int64_t  av_sync_offset_us;
 } BouleCamIpcHeader;
 
 #pragma pack(pop)

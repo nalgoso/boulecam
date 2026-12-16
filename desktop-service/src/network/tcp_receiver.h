@@ -40,7 +40,8 @@ using AudioReceivedCallback = std::function<void(
     int deviceId,
     const BouleCamAudioHeader& header,
     const uint8_t* payloadData,
-    uint32_t payloadSize
+    uint32_t payloadSize,
+    uint64_t captureTimestampUs
 )>;
 
 using ClientDisconnectedCallback = std::function<void(

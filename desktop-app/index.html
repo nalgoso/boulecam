@@ -217,23 +217,23 @@
               <span style="font-size:0.78rem; font-weight:600; color:var(--text-light); display:flex; align-items:center; gap:6px;">
                 <span>🎧</span> Modo de Micrófono
               </span>
-              <span id="badge-mic-mode" class="badge-status-pill" style="font-size:0.68rem; padding:2px 8px; border-radius:10px; background:rgba(0,229,255,0.12); color:var(--accent-cyan); font-weight:700;">
-                Principal
+              <span id="badge-mic-mode" class="badge-status-pill" style="font-size:0.68rem; padding:2px 8px; border-radius:10px; background:rgba(16, 185, 129, 0.16); color:#34d399; font-weight:700;">
+                Captura de Ambiente
               </span>
             </div>
 
             <!-- Segmented Switch -->
             <div class="mic-mode-toggle-group">
-              <button type="button" id="btn-mic-mode-main" class="mic-mode-btn active" title="Sonido directo completo (0 dB). Respuesta plana para usar el teléfono como micrófono principal.">
+              <button type="button" id="btn-mic-mode-main" class="mic-mode-btn" title="Sonido directo completo (0 dB). Respuesta plana para usar el teléfono como micrófono principal.">
                 🎙️ Micrófono Principal
               </button>
-              <button type="button" id="btn-mic-mode-ambient" class="mic-mode-btn" title="Filtro pasa-altos (Low-Cut 80Hz) + Captura de ambiente. Limpia frecuencias subgraves y vibraciones mecánicas.">
+              <button type="button" id="btn-mic-mode-ambient" class="mic-mode-btn active ambient" title="Captura de ambiente y voces de congregación (Low-Cut 80Hz + presencia vocal +4dB).">
                 🌐 Captura de Ambiente
               </button>
             </div>
 
             <div id="desc-mic-mode" style="margin-top:6px; font-size:0.67rem; color:var(--text-muted); line-height:1.35;">
-              Respuesta plana completa (0 dB). Ideal si el teléfono es la única fuente de audio.
+              🌐 Captura de ambiente y voces de congregación (Low-Cut 80Hz + presencia vocal +4dB).
             </div>
           </div>
 
@@ -310,10 +310,10 @@
           <div class="settings-toggle-row">
             <div class="settings-toggle-info">
               <span class="settings-toggle-name">Captura de Ambiente</span>
-              <span class="settings-toggle-hint" id="settings-audio-mode-hint">Filtro Low-Cut 80Hz para sonido ambiente</span>
+              <span class="settings-toggle-hint" id="settings-audio-mode-hint">Captura de ambiente y voces de congregación (Low-Cut 80Hz)</span>
             </div>
             <label class="switch">
-              <input type="checkbox" id="toggle-audio-ambient-mode">
+              <input type="checkbox" id="toggle-audio-ambient-mode" checked>
               <span class="slider round"></span>
             </label>
           </div>

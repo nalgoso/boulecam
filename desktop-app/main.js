@@ -542,8 +542,26 @@ app.whenReady().then(() => {
     });
 });
 
-app.on('before-quit', () => {
+let shutdownGraceDone = false;
+
+app.on('before-quit', (event) => {
     isQuitting = true;
+    if (serviceProcess && !shutdownGraceDone) {
+        event.preventDefault();
+        shutdownGraceDone = true;
+        try {
+            console.log('[Main] Deteniendo motor C++ de forma ordenada...');
+            const http = require('http');
+            const req = http.request('http://127.0.0.1:8095/api/shutdown', { method: 'POST', timeout: 300 }, () => {
+                setTimeout(() => app.quit(), 150);
+            });
+            req.on('error', () => app.quit());
+            req.on('timeout', () => { req.destroy(); app.quit(); });
+            req.end();
+        } catch (ignored) {
+            app.quit();
+        }
+    }
 });
 
 app.on('will-quit', () => {
@@ -557,9 +575,8 @@ app.on('will-quit', () => {
     }
     if (serviceProcess) {
         try {
-            console.log('[Main] Deteniendo motor C++...');
-            exec(`taskkill /F /PID ${serviceProcess.pid} >nul 2>&1`);
             serviceProcess.kill();
+            exec(`taskkill /F /PID ${serviceProcess.pid} >nul 2>&1`);
         } catch (ignored) {}
     }
     try {

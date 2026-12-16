@@ -876,10 +876,25 @@ void TcpReceiver::ClientThreadWorker(SOCKET clientSocket, std::string clientIp, 
             if (m_cameraStateCallback && currentId > 0) {
                 m_cameraStateCallback(currentId, state);
             }
-        } else if (packetType == BOULECAM_PKT_AUDIO_DATA) {
+        } else if (packetType == BOULECAM_PKT_AUDIO_DATA || packetType == BOULECAM_PKT_AUDIO_DATA_TS) {
             BouleCamAudioHeader audioHeader{};
-            if (!ReceiveExact(clientSocket, (uint8_t*)&audioHeader + 5, sizeof(audioHeader) - 5)) {
-                break;
+            uint64_t audioCaptureTsUs = 0;
+
+            if (packetType == BOULECAM_PKT_AUDIO_DATA_TS) {
+                BouleCamAudioHeaderTs tsHeader{};
+                if (!ReceiveExact(clientSocket, (uint8_t*)&tsHeader + 5, sizeof(tsHeader) - 5)) {
+                    break;
+                }
+                audioHeader.magic = magic;
+                audioHeader.packet_type = packetType;
+                audioHeader.channels = tsHeader.channels;
+                audioHeader.sample_rate = tsHeader.sample_rate;
+                audioHeader.payload_size = tsHeader.payload_size;
+                audioCaptureTsUs = tsHeader.capture_timestamp_us;
+            } else {
+                if (!ReceiveExact(clientSocket, (uint8_t*)&audioHeader + 5, sizeof(audioHeader) - 5)) {
+                    break;
+                }
             }
 
             if (audioHeader.payload_size > 65536) {
@@ -896,7 +911,7 @@ void TcpReceiver::ClientThreadWorker(SOCKET clientSocket, std::string clientIp, 
 
             int currentId = deviceIdRef->load();
             if (m_audioCallback && currentId > 0) {
-                m_audioCallback(currentId, audioHeader, payloadBuffer.data(), audioHeader.payload_size);
+                m_audioCallback(currentId, audioHeader, payloadBuffer.data(), audioHeader.payload_size, audioCaptureTsUs);
             }
         }
     }
