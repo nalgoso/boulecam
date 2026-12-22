@@ -31,6 +31,7 @@
       "icons/icon.ico"
     ],
     "resources": {
+      "target/release/WebView2Loader.dll": "WebView2Loader.dll",
       "../../build/Release/boulecam-desktop.exe": "bin/boulecam-desktop.exe",
       "../../build/Release/boulecam-vcam.dll": "bin/boulecam-vcam.dll",
       "../../build/Release/register_vcam.exe": "bin/register_vcam.exe"
